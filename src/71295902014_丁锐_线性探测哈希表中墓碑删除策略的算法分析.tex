@@ -1,0 +1,190 @@
+% ============================================================
+%  编译方式（生成PDF后即为“学号+姓名+算法报告”）：
+%      xelatex 71295902014丁锐算法报告.tex
+%  依赖：TeX Live + ctex（默认fontset=fandol，跨平台可用）
+% ============================================================
+\documentclass[10pt,fontset=fandol]{ctexart}
+
+\usepackage[a4paper,margin=2cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+
+\setlist{nosep}
+\setlength{\parskip}{0.35em}
+\setlength{\parindent}{2em}
+\setlength{\emergencystretch}{2em}
+
+\newtheorem{definition}{定义}
+\renewcommand{\proofname}{证明}
+
+\title{\vspace{-1.6em}\textbf{线性探测哈希表中墓碑删除策略的算法分析}}
+\author{学号：71295902014\qquad 姓名：丁锐}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-2.6em}
+
+\begin{abstract}
+\noindent 本文分析FOCS 2021论文《Linear Probing Revisited: Tombstones Mark the
+Death of Primary Clustering》。该文研究数组实现的线性探测哈希表：传统结论认为高负载
+因子下主聚类会使插入退化为$\Theta(x^2)$，论文则指出墓碑删除方式与重建窗口大小会
+显著改变渐近代价，并给出$\tilde{O}(x)$以及$O(x)$的新结果。报告形式化了线性探测、
+墓碑删除与重建过程，梳理数组、游程、墓碑等数据结构及其操作，分析有序线性探测、
+主反聚类与墓地哈希等设计技术，并对经典结果与新结果作复杂度对比。
+\end{abstract}
+
+\section{问题定义}
+
+\paragraph{背景.}哈希表支持插入、删除与查询。链地址法用链表把同槽冲突的元素串起来，
+而开放定址法只用数组：冲突时按某个探测序列寻找下一个槽。线性探测的探测序列为
+$h(u),h(u)+1,h(u)+2,\dots$（模$n$），它不需要指针、访存局部性好，是实践中很快的
+哈希表之一；但其代价是\textbf{主聚类}（primary clustering）：元素容易连成长游程，
+插入时可能同时延长甚至合并两个游程，高负载下性能急剧下降。
+
+\paragraph{线性探测与墓碑.}设哈希表有$n$个槽，关键字全集为$U$，哈希函数
+$h:U\to[n]$均匀且独立。槽$T[j]$为空、存放一个关键字或存放\textbf{墓碑}$\bot$。
+删除有两种实现：立即压缩（搬移元素）与墓碑删除。后者把被删元素替换为$\bot$：
+查询把墓碑当作不匹配但可以越过，插入则把墓碑当作空槽使用。若长期不清理，墓碑会
+占满表，因此需要周期性地\textbf{重建}（清除墓碑并重新放置关键字）。
+
+\paragraph{有序线性探测.}论文主要分析\textbf{有序线性探测}（ordered linear probing）：
+每个游程（极大连续非空槽段）内的关键字按哈希值有序排列。
+
+\begin{definition}[有序线性探测哈希表]
+给定槽数$n$、全集$U$与哈希函数$h:U\to[n]$，表$T[0..n-1]$的每个槽为空、关键字或
+墓碑。查询$u$时沿$h(u),h(u)+1,\dots$前进，遇到$u$返回真；遇到空槽或哈希值大于
+$h(u)$的关键字返回假，墓碑则跳过。插入$u$时先找到它在游程中按哈希序应处的位置$j$，
+再把$j,j+1,\dots$上的元素依次右移，直到遇到空槽或墓碑并占用之。删除$u$时先查询，
+再把目标槽置为$\bot$。每$R$次插入执行一次重建：扫描全表、清除墓碑并重新放置所有
+关键字，代价$\Theta(n)$。
+\end{definition}
+
+\begin{definition}[负载因子、代价与分析目标]
+设关键字数为$m$，负载因子$\alpha=m/n=1-1/x$，等价地$x=1/(1-\alpha)$。一次操作的
+代价定义为其访问或移动的槽数；对操作序列$S$，摊还代价为总代价除以$|S|$。本文的
+分析目标是：在负载因子不超过$1-1/x$的前提下，通过选择墓碑策略与重建窗口$R$，使
+插入、查询与删除的期望（摊还）代价尽可能接近$O(x)$。
+\end{definition}
+
+\paragraph{经典结论.}在均匀哈希假设下，从空表插入到负载因子$1-1/x$时，最后一次
+插入的期望代价为$\Theta(x^2)$（Knuth的不成功查找公式约为$\frac12(1+x^2)$）；
+而有序线性探测的查询期望代价为$\Theta(x)$（成功查找约$\frac12(1+x)$）。也就是说，
+\textbf{主聚类主要惩罚插入，而不惩罚查询}，这正是传统上建议改用二次探测的原因。
+
+\section{算法分析}
+
+\subsection{数据结构与操作}
+
+\paragraph{基本数据结构.}核心是一个长度为$n$的\textbf{数组}$T$，每个槽存放关键字、
+空标记或墓碑$\bot$；没有任何指针。辅助结构包括哈希函数$h$、负载因子$\alpha$、
+重建窗口$R$与游程。游程是极大连续非空槽段，有序线性探测要求段内按哈希值排序。
+与链地址法相比：链表方案用指针把冲突元素串起，删除只需改链，但指针带来额外空间与
+访存开销；线性探测用数组获得数据局部性，代价是主聚类。墓地哈希还会额外维护
+$\Theta(n/x)$个均匀分布的人造墓碑。
+
+\paragraph{基本操作.}
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+操作 & 主要动作 & 经典期望代价\\
+\midrule
+查询 & 线性探测，遇匹配/空槽/更大哈希停止 & $\Theta(x)$（有序）\\
+插入 & 探测定位、右移元素、占用空槽或墓碑 & $\Theta(x^2)$（最后一次）\\
+删除 & 先查询，再把槽置为墓碑 & $\Theta(x)$\\
+重建 & 扫描全表、清除墓碑、重新放置 & $\Theta(n)$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{算法设计技术}
+
+\begin{enumerate}
+\item \textbf{开放定址（数组代替链表）.}用数组与探测序列解决冲突，避免指针，提升
+      缓存与预取效率；代价是删除与高负载处理更复杂。
+\item \textbf{有序游程.}游程内按哈希值排序，使查询可在遇到更大哈希时提前终止，
+      从而把查询代价从“穿过整个长游程”降为$\Theta(x)$。
+\item \textbf{墓碑删除（懒删除）.}删除只写一个标记，代价$O(1)$（不计查询），并
+      保留探测链的连续性；这是后文反聚类效应的来源。
+\item \textbf{定期重建（摊还分析）.}每$R$次插入花$\Theta(n)$清理墓碑，摊还到每次
+      插入为$\Theta(n/R)$；窗口$R$的选取直接决定了墓碑能积累多久。
+\item \textbf{主反聚类.}插入把元素放在游程末端，倾向于延长游程；删除把墓碑放在
+      游程中部，会\textbf{切断}游程。墓碑越多，后续插入越容易复用近处的墓碑，
+      从而抵消主聚类。因此适当增大$R$反而有利。
+\item \textbf{墓地哈希（graveyard hashing）.}重建时主动、均匀地额外插入
+      $\Theta(n/x)$个人造墓碑，使任意序列的每次操作都能在附近找到墓碑，从而在
+      任意操作序列上完全消除主聚类。
+\item \textbf{概率与摊还分析.}用均匀哈希、线性期望与标准差估计证明经典$\Theta(x^2)$
+      界；用重建窗口把操作分批做摊还；论文还把插入/删除的时间依赖转化为网格上的
+      单调路径计数，通过问题变换完成证明。
+\end{enumerate}
+
+\subsection{复杂度分析}
+
+\paragraph{经典插入为何是二次的.}考虑长度为$x^2$的区间$I$：负载因子$1-1/x$时，
+落入$I$的元素数期望为$|I|-x$，标准差为$\Theta(x)$，故有常数概率溢出$\Theta(x)$个
+元素；溢出元素挤入右侧区间，使长度$x^2$的游程以常数概率出现。于是最后一次插入的
+期望探测长度为$\Theta(x^2)$。
+
+\paragraph{重建的摊还代价.}每次重建$\Theta(n)$，每$R$次插入一次，故摊还
+$\Theta(n/R)$。经典取$R=n/(2x)$，摊还为$\Theta(x)$；论文取
+$R=n/\mathrm{polylog}(x)$，摊还降为$O(\mathrm{polylog}\,x)$，相对于$x$是低阶项，
+代价是墓碑积累使查询变慢。
+
+\paragraph{主要结果.}记$\tilde{O}$隐藏$\mathrm{polylog}$因子。论文证明：
+\begin{itemize}
+\item 当$R=n/(2x)$、工作负载为在负载因子$1-1/x$附近交替插入/删除（hovering）时，
+      每次插入的期望摊还代价为$\tilde{O}(x^{1.5})$，且有下界
+      $\Omega(x^{1.5}\lg\lg x)$，故该界在低阶项意义下是紧的。
+\item 当$R=n/\mathrm{polylog}(x)$时，对任何保持负载因子不超过$1-1/x$的工作负载，
+      插入的期望摊还代价降为$\tilde{O}(x)$，查询仍为期望$O(x)$。
+\item 墓地哈希在任意操作序列上达到每次操作期望$O(x)$；若$B=\Theta(x^k)$（$k>1$）为
+      外部存储块大小，则每次操作期望$1+O(1/k)$次块传输，特别地当$x=o(B)$时为
+      $1+o(1)$次，且该结构是缓存无关的。
+\end{itemize}
+
+\begin{center}
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+方案 & 重建窗口$R$ & 插入（期望/摊还） & 查询（期望）\\
+\midrule
+经典线性探测（仅插入填充） & — & 最后一次$\Theta(x^2)$ & $\Theta(x)$\\
+墓碑 + 小窗口 & $n/(2x)$ & $\tilde{O}(x^{1.5})$ & $O(x)$\\
+墓碑 + 大窗口 & $n/\mathrm{polylog}(x)$ & $\tilde{O}(x)$ & $O(x)$\\
+墓地哈希 & 动态 & $O(x)$（任意序列） & $O(x)$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{空间与常数负载.}表本身占$O(n)$个槽；墓地哈希额外增加$\Theta(n/x)$个墓碑，
+重建需要$O(n)$的辅助空间（或原地重排）。当负载因子为常数（$x=O(1)$）时，
+$O(x)=\tilde{O}(1)$，上述结果退化为期望$O(1)$，与常识一致；论文的新意在于高负载
+（$x\to\infty$）时仍能保持接近线性的代价。
+
+\section{结论与评价}
+
+该文的核心贡献是纠正了“线性探测在高负载下必然被主聚类拖垮”的传统认识：删除方式与
+重建窗口这些看似工程细节的选择，会改变插入的渐近代价。其算法思想非常“经典”：
+数组+开放定址、墓碑懒删除、有序游程、定期重建与摊还分析，再辅以概率分析和问题变换；
+最终用墓碑的\textbf{反聚类}效应把代价从$\Theta(x^2)$降到$\tilde{O}(x)$，并用墓地
+哈希在任意序列上达到$O(x)$。局限在于结果多为期望/摊还意义下的渐近界，常数与
+$\mathrm{polylog}$因子不小；有序插入需要搬移元素，墓地哈希需额外墓碑与更频繁的重建，
+且都依赖质量良好的哈希函数。
+
+\begin{thebibliography}{99}
+\small
+\bibitem{lp} M.~A.~Bender, B.~C.~Kuszmaul, W.~Kuszmaul. Linear Probing Revisited:
+Tombstones Mark the Death of Primary Clustering. \emph{FOCS}, 2021;
+arXiv:2107.01250.
+\bibitem{knuth} D.~E.~Knuth. \emph{The Art of Computer Programming, Vol.~3:
+Sorting and Searching}. Addison-Wesley, 1973.
+\bibitem{em} A.~Aggarwal, J.~S.~Vitter. The Input/Output Complexity of Sorting and
+Related Problems. \emph{Communications of the ACM}, 31(9):1116--1127, 1988.
+\end{thebibliography}
+
+\end{document}
